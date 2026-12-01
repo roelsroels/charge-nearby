@@ -7,9 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-01
+
+### Fixed
+
+- Reconcile station ID changes across operator renames and use DOT-NL availability for confidently matched stations missing from EnBW searches.
+
 ### Added
 
 - Add 5 km and 10 km search-radius options to the website and charging API.
+- Restore on-demand connector status and connector favoriting for recovered DOT-NL stations using NDW's shared OCPI snapshot.
 
 ### Changed
 
@@ -235,7 +242,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Add Docker Compose, direct Node.js and nginx reverse-proxy deployment options.
 - Add automated API, server, frontend and favorites checks.
 
-[Unreleased]: https://github.com/roelsroels/charge-nearby/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/roelsroels/charge-nearby/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/roelsroels/charge-nearby/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/roelsroels/charge-nearby/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/roelsroels/charge-nearby/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/roelsroels/charge-nearby/compare/v1.2.0...v1.3.0

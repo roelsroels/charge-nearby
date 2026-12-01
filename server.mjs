@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { EnbwApiError, fetchStationDetails, fetchStationsAround, haversineMetres } from "./lib/enbw.mjs";
+import { createDotNlConnectorLookup, recoverDotNlStations } from "./lib/dotnl.mjs";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const defaultHtmlRoot = path.join(currentDirectory, "html");
@@ -82,7 +83,7 @@ function normaliseStationIdentityText(value) {
     .replace(/[^a-z0-9]+/g, "");
 }
 
-function stationPhysicalFingerprint(station) {
+function stationPhysicalFingerprint(station, includeOperator = true) {
   const position = Array.isArray(station.position) ? station.position : [];
   const latitude = Number(position[0]);
   const longitude = Number(position[1]);
@@ -96,7 +97,7 @@ function stationPhysicalFingerprint(station) {
     latitude.toFixed(6),
     longitude.toFixed(6),
     normaliseStationIdentityText(station.address),
-    normaliseStationIdentityText(station.operator),
+    includeOperator ? normaliseStationIdentityText(station.operator) : "",
     Math.max(0, Number(station.total) || 0),
     connectors,
     Math.max(0, Number(station.powerKw) || 0).toFixed(2),
@@ -114,6 +115,10 @@ function cacheKey(lat, lon, radius) {
 
 function filterStations(stations, lat, lon, radius) {
   return stations.filter((station) => haversineMetres([lat, lon], station.position) <= radius);
+}
+
+function stationHistoryTimestamp(station) {
+  return Math.max(station.lastSeenAtMs, Number(station.lastDotNlSeenAtMs) || 0);
 }
 
 async function mapWithConcurrency(values, concurrency, mapper) {
@@ -142,7 +147,7 @@ function loadStationHistory(historyFile, historyTtlMs) {
         && station.position.length === 2
         && station.position.every(Number.isFinite)
         && Number.isFinite(station.lastSeenAtMs)
-        && station.lastSeenAtMs >= cutoff)
+        && stationHistoryTimestamp(station) >= cutoff)
       .map((station) => [station.id, station]));
   } catch (error) {
     if (error.code !== "ENOENT") console.warn(`[charge-nearby] Could not load station history: ${error.message}`);
@@ -155,7 +160,7 @@ function persistStationHistory(historyFile, stationHistory) {
   try {
     fs.mkdirSync(path.dirname(historyFile), { recursive: true });
     const newest = [...stationHistory.values()]
-      .sort((a, b) => b.lastSeenAtMs - a.lastSeenAtMs)
+      .sort((a, b) => stationHistoryTimestamp(b) - stationHistoryTimestamp(a))
       .slice(0, MAX_REMEMBERED_STATIONS);
     const temporaryFile = `${historyFile}.tmp-${process.pid}`;
     fs.writeFileSync(temporaryFile, JSON.stringify(newest), { mode: 0o600 });
@@ -182,11 +187,23 @@ export function createChargeNearbyServer({
   const stationHistory = loadStationHistory(historyFile, historyTtlMs);
   const stationDetailCache = new Map();
   const stationDetailRequests = new Map();
+  const loadDotNlDetails = createDotNlConnectorLookup(fetchImpl);
+
+  function latestSearchedStation(stationId) {
+    const recent = [...cache.values()]
+      .filter((entry) => Date.now() - entry.generatedAtMs <= staleTtlMs)
+      .sort((a, b) => b.generatedAtMs - a.generatedAtMs);
+    for (const entry of recent) {
+      const station = entry.stations.find((item) => item.id === stationId);
+      if (station) return station;
+    }
+    return null;
+  }
 
   function mergeWithStationHistory(liveStations, lat, lon, radius, generatedAtMs) {
     const cutoff = generatedAtMs - historyTtlMs;
     for (const [id, station] of stationHistory) {
-      if (station.lastSeenAtMs < cutoff) stationHistory.delete(id);
+      if (stationHistoryTimestamp(station) < cutoff) stationHistory.delete(id);
     }
 
     const lastSeenAt = new Date(generatedAtMs).toISOString();
@@ -201,10 +218,19 @@ export function createChargeNearbyServer({
     }
 
     const supersededByCurrentId = new Map();
+    const missingStations = filterStations([...stationHistory.values()], lat, lon, radius)
+      .filter((station) => !liveIds.has(station.id));
     for (const [historicalId, historicalStation] of [...stationHistory]) {
       if (liveIds.has(historicalId)) continue;
       const fingerprint = stationPhysicalFingerprint(historicalStation);
-      const matches = fingerprint ? liveByFingerprint.get(fingerprint) : null;
+      let matches = fingerprint ? liveByFingerprint.get(fingerprint) : null;
+      if (!matches && missingStations.includes(historicalStation)) {
+        const physical = stationPhysicalFingerprint(historicalStation, false);
+        const sameLocation = (station) => stationPhysicalFingerprint(station, false) === physical;
+        if (physical && missingStations.filter(sameLocation).length === 1) {
+          matches = liveStations.filter(sameLocation);
+        }
+      }
       if (matches?.length !== 1) continue;
       const replacement = matches[0];
       const supersededIds = supersededByCurrentId.get(replacement.id) || new Set();
@@ -232,12 +258,12 @@ export function createChargeNearbyServer({
     });
     const currentIds = new Set(currentStations.map((station) => station.id));
     const oldest = [...stationHistory.values()]
-      .sort((a, b) => b.lastSeenAtMs - a.lastSeenAtMs)
+      .sort((a, b) => stationHistoryTimestamp(b) - stationHistoryTimestamp(a))
       .slice(MAX_REMEMBERED_STATIONS);
     oldest.forEach((station) => stationHistory.delete(station.id));
     const unavailableStations = filterStations([...stationHistory.values()], lat, lon, radius)
       .filter((station) => !currentIds.has(station.id))
-      .map(({ lastSeenAtMs, ...station }) => ({
+      .map(({ lastSeenAtMs, lastDotNlSeenAtMs, ...station }) => ({
         ...station,
         current: false,
         known: false,
@@ -245,7 +271,6 @@ export function createChargeNearbyServer({
         unknown: station.total,
       }));
 
-    persistStationHistory(historyFile, stationHistory);
     return [...currentStations, ...unavailableStations];
   }
 
@@ -271,13 +296,25 @@ export function createChargeNearbyServer({
       try {
         const result = await fetchStationsAround({ lat, lon, radiusM: radius, apiKey, fetchImpl });
         const generatedAtMs = Date.now();
+        const stations = mergeWithStationHistory(result.stations, lat, lon, radius, generatedAtMs);
+        const recovered = await recoverDotNlStations({ lat, lon, radius, stations, fetchImpl }).catch(() => stations);
+        for (const station of recovered) {
+          if (station.availabilitySource !== "DOT-NL") continue;
+          const remembered = stationHistory.get(station.id);
+          if (remembered && remembered.lastSeenAtMs <= generatedAtMs) {
+            remembered.lastDotNlSeenAtMs = Math.max(
+              remembered.lastDotNlSeenAtMs || 0, Date.parse(station.availabilityUpdatedAt),
+            );
+          }
+        }
+        persistStationHistory(historyFile, stationHistory);
         const entry = {
           source: "EnBW mobility+",
           generatedAt: new Date(generatedAtMs).toISOString(),
           generatedAtMs,
           radius,
           requestCount: result.requestCount,
-          stations: mergeWithStationHistory(result.stations, lat, lon, radius, generatedAtMs),
+          stations: recovered,
         };
         cache.set(key, entry);
         if (cache.size > 50) cache.delete(cache.keys().next().value);
@@ -344,7 +381,7 @@ export function createChargeNearbyServer({
       throw new EnbwApiError("Run the charger search again before loading this overview", { status: 409 });
     }
     const areaStations = filterStations(searchedArea.stations, lat, lon, radius)
-      .filter((station) => station.current !== false)
+      .filter((station) => station.current !== false && station.availabilitySource !== "DOT-NL")
       .filter((station) => stationMatchesOverviewFilter(station, connector, minPower));
     if (areaStations.length > MAX_CONNECTED_OVERVIEW_STATIONS) {
       throw new EnbwApiError(
@@ -453,16 +490,18 @@ export function createChargeNearbyServer({
         return;
       }
       try {
-        const result = await loadStationDetails(stationId);
+        const station = latestSearchedStation(stationId);
+        const result = station?.dotNlKey ? await loadDotNlDetails(station) : await loadStationDetails(stationId);
         jsonResponse(response, 200, {
           stationId: result.stationId,
+          source: result.source || "EnBW mobility+",
           generatedAt: result.generatedAt,
           cache: result.cache,
           chargePoints: result.chargePoints,
         });
       } catch (error) {
         const { status, message } = publicError(error);
-        console.error(`[charge-nearby] EnBW station detail failed for ${stationId}: ${error.message}`);
+        console.error(`[charge-nearby] Station detail failed for ${stationId}: ${error.message}`);
         jsonResponse(response, status, { error: message });
       }
       return;

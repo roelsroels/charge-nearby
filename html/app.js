@@ -43,7 +43,7 @@
       highPowerDescription: "DC high-power charging", fastDescription: "DC fast charging", acDescription: "AC charging", connectorUnknown: "Connector type unknown",
       openAlways: "Open 24/7", paymentSupported: "Payment supported", accessible: "Accessible", unknownStatuses: "{count} {unit} unknown", status: "status", statuses: "statuses",
       outOfService: "Out of service", reserved: "Reserved", connectedUnderMinute: "connected <1 minute", connectedApprox: "connected ~{age}", durationUnknown: "duration unknown",
-      noConnectorInfo: "No individual connector information was supplied.", genericConnector: "Connector", cableAttached: "cable attached", contactingEnbw: "Contacting EnBW…",
+      noConnectorInfo: "No individual connector information was supplied.", genericConnector: "Connector", cableAttached: "cable attached", contactingProvider: "Contacting {provider}…",
       detailsUnavailable: "Connector details unavailable: {error}", serviceError: "Charging service returned {status}", invalidConnectorResponse: "Invalid connector response",
       noOccupiedMatches: "No occupied connectors matching these filters have a usable status timestamp.", unavailableCount: " · {count} unavailable",
       connectedSummary: "{count} matching connectors across {locations} scanned locations{failures} · longest first", showOnMap: "Show this station on the map",
@@ -90,7 +90,7 @@
       highPowerDescription: "DC-laden met hoog vermogen", fastDescription: "DC-snelladen", acDescription: "AC-laden", connectorUnknown: "Type aansluiting onbekend",
       openAlways: "24/7 geopend", paymentSupported: "Betalen mogelijk", accessible: "Toegankelijk", unknownStatuses: "{count} {unit} onbekend", status: "status", statuses: "statussen",
       outOfService: "Buiten gebruik", reserved: "Gereserveerd", connectedUnderMinute: "<1 minuut aangesloten", connectedApprox: "~{age} aangesloten", durationUnknown: "duur onbekend",
-      noConnectorInfo: "Er is geen informatie over individuele aansluitingen aangeleverd.", genericConnector: "Aansluiting", cableAttached: "kabel aanwezig", contactingEnbw: "Contact maken met EnBW…",
+      noConnectorInfo: "Er is geen informatie over individuele aansluitingen aangeleverd.", genericConnector: "Aansluiting", cableAttached: "kabel aanwezig", contactingProvider: "Contact maken met {provider}…",
       detailsUnavailable: "Aansluitdetails niet beschikbaar: {error}", serviceError: "Laadservice gaf status {status}", invalidConnectorResponse: "Ongeldig antwoord met aansluitingen",
       noOccupiedMatches: "Geen bezette aansluitingen met deze filters hebben een bruikbaar statustijdstip.", unavailableCount: " · {count} niet beschikbaar",
       connectedSummary: "{count} overeenkomende aansluitingen op {locations} gecontroleerde locaties{failures} · langste eerst", showOnMap: "Toon dit laadpunt op de kaart",
@@ -277,7 +277,9 @@
       .map((item) => item.id));
     if (!favoriteIds.size) return { total: 0, available: 0, loaded: false };
     const payload = connectorDetails.get(station.id);
-    if (!payload?.chargePoints) return { total: favoriteIds.size, available: 0, loaded: false };
+    if (!payload?.chargePoints || payload.source !== (station.availabilitySource || "EnBW mobility+")) {
+      return { total: favoriteIds.size, available: 0, loaded: false };
+    }
     const favoritePoints = payload.chargePoints.filter((chargePoint) => favoriteIds.has(chargePoint.id));
     return {
       total: favoriteIds.size,
@@ -395,6 +397,12 @@
   function availabilityState(station) {
     if (station.current === false) return { className: " unavailable", text: t("noCurrentData") };
     if (!station.known || !station.total) return { className: " unknown", text: t("statusUnknown") };
+    if (station.availabilitySource === "DOT-NL") {
+      return {
+        className: station.available === 0 ? " unavailable" : station.available === 1 ? " limited" : "",
+        text: t("availableOf", { available: station.available, total: station.total })
+      };
+    }
     if (station.available === 0) return { className: " busy", text: t("allOccupied", { count: station.total }) };
     return {
       className: station.available === 1 ? " limited" : "",
@@ -480,7 +488,8 @@
       await loadConnectorDetails(station, detailsButton, details);
     });
 
-    article.append(top, favoriteConnectorAlert(station, "card"), body, footer, detailsButton, details);
+    article.append(top, favoriteConnectorAlert(station, "card"), body, footer);
+    if (station.availabilitySource !== "DOT-NL" || station.dotNlKey) article.append(detailsButton, details);
     article.addEventListener("mouseenter", () => highlightStation(station.id));
     article.addEventListener("focus", () => highlightStation(station.id));
     article.addEventListener("mouseleave", clearHighlights);
@@ -567,7 +576,8 @@
   }
 
   function pinIcon(station) {
-    const state = station.current === false ? " unavailable" : !station.known ? " unknown" : station.available === 0 ? " busy" : "";
+    const state = station.current === false || (station.availabilitySource === "DOT-NL" && station.available === 0)
+      ? " unavailable" : !station.known ? " unknown" : station.available === 0 ? " busy" : "";
     const favorite = favorites.has(station.id) ? " favorite" : "";
     const favoriteConnectorAvailable = favoriteConnectorState(station).available > 0 ? " connector-favorite-available" : "";
     const profile = chargingProfile(station);
@@ -640,6 +650,7 @@
 
   function stationFacts(station) {
     const facts = [];
+    if (station.availabilitySource === "DOT-NL") facts.push("DOT-NL");
     const connectorNames = [...new Set((station.connectorNames || []).filter(Boolean))];
     if (connectorNames.length) facts.push(connectorNames.join(", "));
     if (station.powerKw) facts.push(t("upToPower", { power: Math.round(station.powerKw) }).replace("⚡ ", ""));
@@ -747,7 +758,9 @@
         return parts.join(" · ");
       });
       const meta = document.createElement("small");
-      const updated = connectorAgeText(chargePoint.status, chargePoint.updatedAt);
+      const updated = payload.source === "DOT-NL"
+        ? relativeAgeText(chargePoint.updatedAt)
+        : connectorAgeText(chargePoint.status, chargePoint.updatedAt);
       meta.textContent = [descriptions.join(" / "), updated].filter(Boolean).join(" · ");
       row.append(heading, meta);
       list.append(row);
@@ -757,10 +770,11 @@
   }
 
   async function fetchConnectorDetails(station) {
+    const source = station.availabilitySource || "EnBW mobility+";
     const cached = connectorDetails.get(station.id);
-    const cachedAt = cached?.generatedAt ? new Date(cached.generatedAt).getTime() : 0;
-    if (cached && Date.now() - cachedAt < 60000) return cached;
-    if (connectorDetailRequests.has(station.id)) return connectorDetailRequests.get(station.id);
+    if (cached?.source === source && Date.now() - cached.receivedAt < 60000) return cached;
+    const requestKey = `${station.id}:${source}`;
+    if (connectorDetailRequests.has(requestKey)) return connectorDetailRequests.get(requestKey);
 
     const request = (async () => {
       const url = new URL(CHARGER_DETAIL_API_URL, window.location.href);
@@ -769,14 +783,16 @@
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || t("serviceError", { status: response.status }));
       if (!Array.isArray(payload.chargePoints)) throw new Error(t("invalidConnectorResponse"));
+      payload.source ||= "EnBW mobility+";
+      payload.receivedAt = Date.now();
       connectorDetails.set(station.id, payload);
       return payload;
     })();
-    connectorDetailRequests.set(station.id, request);
+    connectorDetailRequests.set(requestKey, request);
     try {
       return await request;
     } finally {
-      connectorDetailRequests.delete(station.id);
+      connectorDetailRequests.delete(requestKey);
     }
   }
 
@@ -785,7 +801,7 @@
     button.textContent = t("loadingDetails");
     container.hidden = false;
     container.className = `popup-details-message${container.dataset.variant === "card" ? " card-details-message" : ""}`;
-    container.textContent = t("contactingEnbw");
+    container.textContent = t("contactingProvider", { provider: station.availabilitySource || "EnBW mobility+" });
     try {
       const payload = await fetchConnectorDetails(station);
       renderConnectorDetails(container, payload, station);
@@ -802,7 +818,8 @@
   async function refreshFavoriteConnectorAvailability(requestId) {
     const favoriteStationIds = new Set([...connectorFavorites.values()].map((item) => item.stationId));
     const relevantStations = visibleStations()
-      .filter((station) => station.current !== false && favoriteStationIds.has(station.id));
+      .filter((station) => station.current !== false && (station.availabilitySource !== "DOT-NL" || station.dotNlKey)
+        && favoriteStationIds.has(station.id));
     for (const station of relevantStations) {
       try {
         await fetchConnectorDetails(station);
@@ -907,7 +924,7 @@
     });
     const freshness = document.createElement("div");
     freshness.className = "popup-freshness";
-    const age = relativeAgeText(station.lastSeenAt);
+    const age = relativeAgeText(station.availabilityUpdatedAt || station.lastSeenAt);
     freshness.textContent = age
       ? `${t(station.current === false ? "lastSeen" : "stationData")}: ${age}`
       : t("stationUpdateUnavailable");
@@ -956,7 +973,8 @@
 
     content.append(title, status, favoriteConnectorAlert(station, "popup"), context);
     if (facts.childElementCount) content.append(facts);
-    content.append(freshness, actions, detailsButton, details);
+    content.append(freshness, actions);
+    if (station.availabilitySource !== "DOT-NL" || station.dotNlKey) content.append(detailsButton, details);
     return content;
   }
 

@@ -11,6 +11,7 @@ const nginx = fs.readFileSync(new URL("../nginx/charge-nearby.conf.example", imp
 const securityTxtExample = fs.readFileSync(new URL("../nginx/security.txt.example", import.meta.url), "utf8");
 const readme = fs.readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const changelog = fs.readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
+const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 test("page exposes the charging search", () => {
   assert.match(html, /id="charger-search"/);
@@ -22,13 +23,14 @@ test("page exposes the charging search", () => {
   assert.match(html, /name="radius" value="250" checked/);
   assert.doesNotMatch(html, /name="radius" value="500" checked/);
   assert.match(html, /id="radius-summary">250 m</);
-  assert.match(html, /app\.js\?v=1\.4\.0/);
-  assert.match(html, /styles\.css\?v=1\.4\.0/);
+  assert.ok(html.includes(`src="app.js?v=${version}"`));
+  assert.ok(html.includes(`href="styles.css?v=${version}"`));
   assert.match(html, /data-i18n="heroTitle">Available charger,/);
   assert.match(html, /data-i18n="heroAccent">closeby<\/em>/);
   assert.match(html, /Public charging across the Netherlands/);
   assert.doesNotMatch(html, /A free charger/);
-  assert.match(html, /href="https:\/\/github\.com\/roelsroels\/charge-nearby"[^>]*><span data-i18n="release">Release<\/span> v1\.4\.0<\/a>/);
+  const releaseLink = html.match(/href="https:\/\/github\.com\/roelsroels\/charge-nearby"[^>]*><span data-i18n="release">Release<\/span> v([^<]+)<\/a>/);
+  assert.equal(releaseLink?.[1], version);
   assert.doesNotMatch(html, /Unofficial private tool/);
   assert.match(html, /id="station-list"/);
   assert.match(html, /id="connector-filter"/);
@@ -82,12 +84,12 @@ test("changelog documents every release and current unreleased work", () => {
   assert.match(changelog, /^## \[Unreleased\]/m);
   for (const version of [
     "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6", "1.0.7",
-    "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.2.0", "1.3.0", "1.3.1", "1.4.0",
+    "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.2.0", "1.3.0", "1.3.1", "1.4.0", "1.5.0",
   ]) {
     assert.match(changelog, new RegExp(`^## \\[${version.replaceAll(".", "\\.")}\\] - \\d{4}-\\d{2}-\\d{2}$`, "m"));
   }
   assert.match(changelog, /Reconcile replaced EnBW station IDs/);
-  assert.match(changelog, /\[Unreleased\]: https:\/\/github\.com\/roelsroels\/charge-nearby\/compare\/v1\.4\.0\.\.\.HEAD/);
+  assert.match(changelog, /\[Unreleased\]: https:\/\/github\.com\/roelsroels\/charge-nearby\/compare\/v1\.5\.0\.\.\.HEAD/);
 });
 
 test("postcode and private EnBW API paths stay present", () => {

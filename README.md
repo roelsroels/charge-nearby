@@ -1,7 +1,7 @@
 # Charge Nearby
 
 [![Validate site](https://github.com/roelsroels/charge-nearby/actions/workflows/validate.yml/badge.svg)](https://github.com/roelsroels/charge-nearby/actions/workflows/validate.yml)
-[![Latest release](https://img.shields.io/badge/release-v1.4.0-blue.svg)](https://github.com/roelsroels/charge-nearby/releases/latest)
+[![Latest release](https://img.shields.io/badge/release-v1.5.0-blue.svg)](https://github.com/roelsroels/charge-nearby/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=nodedotjs&logoColor=white)](package.json)
 [![Live site](https://img.shields.io/website?url=https%3A%2F%2Fcharge.roels.com&up_message=online&down_message=offline&label=live%20site)](https://charge.roels.com)
@@ -16,7 +16,7 @@
 
 A small website for finding currently available public EV charging stations around a postcode in the European Netherlands.
 
-Current release: **v1.4.0**
+Current release: **v1.5.0**
 
 See [CHANGELOG.md](CHANGELOG.md) for release history and unreleased changes.
 
@@ -191,7 +191,7 @@ example, then validate and reload nginx again.
 - The last successfully searched postcode is stored in the current browser and restored on the next visit.
 - The English/Dutch interface preference is stored in the current browser and restored on the next visit. Static labels, search feedback, station states, map popups, connector details and the longest-connected overview all follow the selected language.
 - Data-age labels continue updating while the page is open and refresh immediately when an idle tab becomes active again.
-- Stations seen during the previous 30 days remain visible in gray as `No current data` when a successful EnBW response temporarily omits them. When EnBW replaces only a station ID while its physical location, operator and charging profile remain identical, the old history entry is reconciled with the new ID instead of becoming a gray duplicate; saved station and connector favorites migrate to that replacement. The Docker image stores this last-seen catalogue in its `/data` volume without requiring extra Compose configuration.
+- When EnBW omits a remembered station, a unique DOT-NL match can restore its availability and individual connector statuses. Unmatched stations remain visible in gray as `No current data` for up to 30 days. When a new EnBW ID uniquely matches the old station's location, address and charging profile, the app reconciles the old ID even if the operator changed. Station favorites follow the replacement, and connector favorites still require a matching connector ID. Docker preserves station history in its `/data` volume.
 - Dense searches can require many EnBW requests because the upstream API returns grouped markers. The service expands those groups with a concurrency and request limit.
 - An available connector does not guarantee an empty or accessible parking space.
 - Operators can be named differently across roaming providers.

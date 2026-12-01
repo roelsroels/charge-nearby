@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 
 import { createChargeNearbyServer } from "../server.mjs";
 
@@ -316,7 +317,7 @@ test("replacement station IDs supersede matching history without hiding distinct
     assert.equal((await response.json()).stations.length, 2);
   });
 
-  const replacement = { ...stationPayload[0], stationId: 654321 };
+  const replacement = { ...stationPayload[0], stationId: 654321, operator: "New operator" };
   await withServer({
     apiKey: "test-key",
     historyFile,
@@ -337,6 +338,81 @@ test("replacement station IDs supersede matching history without hiding distinct
   const stored = JSON.parse(fs.readFileSync(historyFile, "utf8"));
   assert.equal(stored.some((station) => station.id === "enbw-123456"), false);
   assert.deepEqual(stored.find((station) => station.id === "enbw-654321").supersededIds, ["enbw-123456"]);
+});
+
+test("DOT-NL restores a missing station's availability while preserving its favorite ID", async (t) => {
+  const historyDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "charge-nearby-dotnl-"));
+  const historyFile = path.join(historyDirectory, "stations.json");
+  t.after(() => fs.rmSync(historyDirectory, { recursive: true, force: true }));
+  const query = "/api/chargers?lat=52.37312&lon=4.89319&radius=250";
+  const station = { ...stationPayload[0], shortAddress: "Example Street 22, 1012 JS Amsterdam, NL" };
+  fs.writeFileSync(historyFile, JSON.stringify([{
+    id: "enbw-123456", address: station.shortAddress, position: [station.lat, station.lon],
+    connectors: ["TYPE_2"], total: 2, powerKw: 11, lastSeenAtMs: Date.now() - 600000,
+  }]));
+  const updatedAt = new Date().toISOString();
+  const feature = {
+    id: "NL-VLN-5965",
+    geometry: { type: "Point", coordinates: [station.lon, station.lat] },
+    properties: {
+      address: "22 Example Street", cpo_id: "VLN", operator_name: "New operator", last_updated: updatedAt,
+      availabilities: [{ connector_type: "IEC_62196_T2", power_max: 11000, total: 2, available: 0 }],
+    },
+  };
+  const snapshot = gzipSync(JSON.stringify([{
+    id: "5965", party_id: "VLN", country_code: "NL", address: "Example Street 22",
+    coordinates: { latitude: String(station.lat), longitude: String(station.lon) },
+    evses: ["CHARGING", "OUTOFORDER"].map((status, index) => ({
+      evse_id: `NL*VLN*EXAMPLE*${index + 1}`, status, last_updated: updatedAt,
+      connectors: [{ standard: "IEC_62196_T2", format: "SOCKET", max_electric_power: 11000 }],
+    })),
+  }]));
+  let snapshotRequests = 0;
+  for (const [features, recovered] of [[[feature], true], [[feature, feature], false]]) {
+    await withServer({
+      apiKey: "test-key",
+      historyFile,
+      fetchImpl: async (url, options) => {
+        if (String(url).startsWith("https://opendata.ndw.nu/")) {
+          snapshotRequests += 1;
+          return new Response(snapshot);
+        }
+        if (String(url).startsWith("https://dotnl.ndw.nu/")) {
+          assert.ok(!options.headers["Ocp-Apim-Subscription-Key"]);
+          return Response.json({ features });
+        }
+        return Response.json([]);
+      },
+    }, async (baseUrl) => {
+      const payload = await (await fetch(`${baseUrl}${query}`)).json();
+      assert.equal(payload.stations.length, 1);
+      const result = payload.stations[0];
+      assert.equal(result.id, "enbw-123456");
+      assert.equal(result.current, recovered);
+      assert.equal(result.known, recovered);
+      assert.equal(result.available, 0);
+      assert.equal(result.availabilitySource, recovered ? "DOT-NL" : undefined);
+      assert.equal(result.availabilityUpdatedAt, recovered ? updatedAt : undefined);
+      assert.equal("lastDotNlSeenAtMs" in result, false);
+      if (recovered) {
+        assert.equal(result.dotNlKey, "VLN:5965");
+        const detailUrl = `${baseUrl}/api/charger-details?id=${result.id}`;
+        const responses = await Promise.all([fetch(detailUrl), fetch(detailUrl)]);
+        for (const response of responses) {
+          assert.equal(response.status, 200);
+          const details = await response.json();
+          assert.equal(details.source, "DOT-NL");
+          assert.deepEqual(details.chargePoints.map((point) => point.status), ["CHARGING", "OUTOFORDER"]);
+          assert.equal(details.chargePoints[1].id, "NL*VLN*EXAMPLE*2");
+          assert.equal(details.chargePoints[1].plugs[0].powerKw, 11);
+        }
+      }
+    });
+  }
+  const [stored] = JSON.parse(fs.readFileSync(historyFile, "utf8"));
+  assert.equal(stored.lastDotNlSeenAtMs, Date.parse(updatedAt));
+  assert.equal(stored.lastSeenAtMs < stored.lastDotNlSeenAtMs, true);
+  assert.equal(snapshotRequests, 1);
 });
 
 test("ambiguous matching stations do not supersede history", async (t) => {
