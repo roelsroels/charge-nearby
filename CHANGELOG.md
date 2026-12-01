@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-01
+
+### Security
+
+- Upgrade Alpine's OpenSSL runtime libraries during the container build to pick up the fix for CVE-2026-124709.
+
 ## [1.5.0] - 2026-12-01
 
 ### Fixed
@@ -242,7 +248,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Add Docker Compose, direct Node.js and nginx reverse-proxy deployment options.
 - Add automated API, server, frontend and favorites checks.
 
-[Unreleased]: https://github.com/roelsroels/charge-nearby/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/roelsroels/charge-nearby/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/roelsroels/charge-nearby/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/roelsroels/charge-nearby/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/roelsroels/charge-nearby/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/roelsroels/charge-nearby/compare/v1.3.0...v1.3.1
