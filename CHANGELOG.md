@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Security
+
+- Upgrade Alpine's BusyBox packages during the container build to pick up the fix for CVE-2026-140044.
+
 ## [1.5.1] - 2026-12-01
 
 ### Security
