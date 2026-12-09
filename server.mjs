@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { EnbwApiError, fetchStationDetails, fetchStationsAround, haversineMetres } from "./lib/enbw.mjs";
 import { createDotNlConnectorLookup, recoverDotNlStations } from "./lib/dotnl.mjs";
+import { reconcileNearbyStations } from "./lib/station-identity.mjs";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const defaultHtmlRoot = path.join(currentDirectory, "html");
@@ -16,6 +17,7 @@ const DEFAULT_MAX_CONCURRENT_SEARCHES = 2;
 const DEFAULT_DETAIL_CACHE_TTL_MS = 60000;
 const MAX_REMEMBERED_STATIONS = 5000;
 const MAX_CACHED_STATION_DETAILS = 100;
+const DUPLICATE_CHECK_WAIT_MS = 2500;
 const MAX_CONNECTED_OVERVIEW_STATIONS = 40;
 const CONNECTED_DETAIL_CONCURRENCY = 3;
 const CONNECTOR_FILTERS = new Set(["all", "ac", "dc", "type2", "ccs", "chademo"]);
@@ -316,6 +318,16 @@ export function createChargeNearbyServer({
           requestCount: result.requestCount,
           stations: recovered,
         };
+        let timer;
+        const duplicatesChecked = reconcileNearbyStations(recovered, (station) =>
+          station.dotNlKey ? loadDotNlDetails(station, { identityOnly: true }) : loadStationDetails(station.id))
+          .then((stations) => { entry.stations = stations; })
+          .catch(() => {});
+        await Promise.race([
+          duplicatesChecked,
+          new Promise((resolve) => { timer = setTimeout(resolve, DUPLICATE_CHECK_WAIT_MS); }),
+        ]);
+        clearTimeout(timer);
         cache.set(key, entry);
         if (cache.size > 50) cache.delete(cache.keys().next().value);
         return { ...entry, cache: "miss" };
