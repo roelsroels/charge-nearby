@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Count nearby records with the same physical charging connectors once, including duplicate records from different providers.
+- Recover DOT-NL status when only the house number differs and the street, precise location, and charging profile match uniquely.
+
 ### Security
 
 - Upgrade Alpine's BusyBox packages during the container build to pick up the fix for CVE-2026-140044.
