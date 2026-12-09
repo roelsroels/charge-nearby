@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-09
+
 ### Fixed
 
 - Count nearby records with the same physical charging connectors once, including duplicate records from different providers.
@@ -257,7 +259,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Add Docker Compose, direct Node.js and nginx reverse-proxy deployment options.
 - Add automated API, server, frontend and favorites checks.
 
-[Unreleased]: https://github.com/roelsroels/charge-nearby/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/roelsroels/charge-nearby/compare/v1.5.2...HEAD
+[1.5.2]: https://github.com/roelsroels/charge-nearby/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/roelsroels/charge-nearby/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/roelsroels/charge-nearby/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/roelsroels/charge-nearby/compare/v1.3.1...v1.4.0
