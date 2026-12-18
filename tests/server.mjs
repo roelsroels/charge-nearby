@@ -416,14 +416,14 @@ test("DOT-NL restores a missing station's availability while preserving its favo
   assert.equal(snapshotRequests, 1);
 });
 
-test("overlapping providers count the same physical connectors once", async (t) => {
+test("overlapping providers count the same connectors once across restarts and feed gaps", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "charge-nearby-duplicate-"));
   const historyFile = path.join(directory, "stations.json");
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const live = { ...stationPayload[0], shortAddress: "Example Street 10, 1012 JS Amsterdam, NL",
     numberOfChargePoints: 4, availableChargePoints: 3 };
   const unknown = { ...stationPayload[0], stationId: 111111, availableChargePoints: 0, unknownStateChargePoints: 2 };
-  const distinct = { ...unknown, stationId: 222222 };
+  const distinct = { ...unknown, stationId: 222222, shortAddress: "Example Street 8, 1012 JS Amsterdam, NL" };
   const rememberedPosition = [live.lat + 0.000035, live.lon];
   const updatedAt = new Date().toISOString();
   fs.writeFileSync(historyFile, JSON.stringify([{
@@ -463,6 +463,27 @@ test("overlapping providers count the same physical connectors once", async (t) 
     assert.deepEqual(stations.map((station) => station.id), ["enbw-123456", "enbw-222222"]);
     assert.deepEqual(stations[0].supersededIds, ["enbw-111111", "enbw-333333"]);
     assert.equal(stations.reduce((sum, station) => sum + station.available, 0), 3);
+  });
+
+  const queriedPaths = [];
+  await withServer({
+    apiKey: "test-key", historyFile,
+    fetchImpl: async (url) => {
+      const target = new URL(url);
+      queriedPaths.push(target.pathname);
+      if (target.pathname.endsWith("/chargestations")) return Response.json([live, unknown]);
+      return Response.json({ features: [] }, { status: 404 });
+    },
+  }, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/chargers?lat=52.37312&lon=4.89319&radius=250`);
+    const { stations } = await response.json();
+    assert.deepEqual(stations.map((station) => station.id), ["enbw-123456", "enbw-222222"]);
+    assert.deepEqual(stations[0].supersededIds, ["enbw-111111", "enbw-333333"]);
+    assert.equal(stations[1].known, false);
+    assert.equal(stations[1].current, false);
+    assert.equal(stations[1].available, 0);
+    assert.equal(queriedPaths.some((path) => /\/(111111|333333)$/.test(path)), false);
+    assert.equal(JSON.stringify(stations).includes("verifiedDuplicateOf"), false);
   });
 });
 

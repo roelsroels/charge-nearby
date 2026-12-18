@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-12-18
+
+### Fixed
+
+- Remember connector-verified duplicate stations across restarts so missing-feed records do not reappear beside their confirmed live match.
+
 ## [1.5.2] - 2026-12-09
 
 ### Fixed
@@ -259,7 +265,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Add Docker Compose, direct Node.js and nginx reverse-proxy deployment options.
 - Add automated API, server, frontend and favorites checks.
 
-[Unreleased]: https://github.com/roelsroels/charge-nearby/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/roelsroels/charge-nearby/compare/v1.5.3...HEAD
+[1.5.3]: https://github.com/roelsroels/charge-nearby/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/roelsroels/charge-nearby/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/roelsroels/charge-nearby/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/roelsroels/charge-nearby/compare/v1.4.0...v1.5.0

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { EnbwApiError, fetchStationDetails, fetchStationsAround, haversineMetres } from "./lib/enbw.mjs";
 import { createDotNlConnectorLookup, recoverDotNlStations } from "./lib/dotnl.mjs";
-import { reconcileNearbyStations } from "./lib/station-identity.mjs";
+import { collapseVerifiedDuplicates, reconcileNearbyStations } from "./lib/station-identity.mjs";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const defaultHtmlRoot = path.join(currentDirectory, "html");
@@ -255,7 +255,12 @@ export function createChargeNearbyServer({
         lastSeenAt,
         supersededIds: [...supersededIds].sort(),
       };
-      stationHistory.set(station.id, { ...current, lastSeenAtMs: generatedAtMs });
+      const remembered = { ...current, lastSeenAtMs: generatedAtMs };
+      if (previous?.verifiedDuplicateOf && stationPhysicalFingerprint(previous, false)
+          === stationPhysicalFingerprint(station, false)) {
+        remembered.verifiedDuplicateOf = previous.verifiedDuplicateOf;
+      }
+      stationHistory.set(station.id, remembered);
       return current;
     });
     const currentIds = new Set(currentStations.map((station) => station.id));
@@ -265,7 +270,7 @@ export function createChargeNearbyServer({
     oldest.forEach((station) => stationHistory.delete(station.id));
     const unavailableStations = filterStations([...stationHistory.values()], lat, lon, radius)
       .filter((station) => !currentIds.has(station.id))
-      .map(({ lastSeenAtMs, lastDotNlSeenAtMs, ...station }) => ({
+      .map(({ lastSeenAtMs, lastDotNlSeenAtMs, verifiedDuplicateOf, ...station }) => ({
         ...station,
         current: false,
         known: false,
@@ -274,6 +279,37 @@ export function createChargeNearbyServer({
       }));
 
     return [...currentStations, ...unavailableStations];
+  }
+
+  function applyRememberedDuplicates(stations) {
+    const live = new Map(stations.filter((station) => station.current && station.known)
+      .map((station) => [station.id, station]));
+    const duplicates = new Map();
+    for (const station of stations) {
+      if (station.known) continue;
+      const match = stationHistory.get(station.id)?.verifiedDuplicateOf;
+      const winner = live.get(match?.id);
+      if (winner && stationPhysicalFingerprint(winner, false) === match.fingerprint) {
+        duplicates.set(station.id, winner.id);
+      }
+    }
+    return collapseVerifiedDuplicates(stations, duplicates);
+  }
+
+  function rememberVerifiedDuplicates(duplicates, generatedAtMs) {
+    if (!duplicates.size) return;
+    for (const [id, winnerId] of duplicates) {
+      const duplicate = stationHistory.get(id);
+      const winner = stationHistory.get(winnerId);
+      // Older background checks must not overwrite records refreshed by another search.
+      if (!duplicate || !winner || duplicate.lastSeenAtMs > generatedAtMs
+          || winner.lastSeenAtMs > generatedAtMs) continue;
+      duplicate.verifiedDuplicateOf = { id: winnerId, fingerprint: stationPhysicalFingerprint(winner, false) };
+      const aliases = new Set([...(winner.supersededIds || []), id, ...(duplicate.supersededIds || [])]);
+      aliases.delete(winnerId);
+      winner.supersededIds = [...aliases].sort();
+    }
+    persistStationHistory(historyFile, stationHistory);
   }
 
   function findCached(lat, lon, radius, maxAge) {
@@ -298,7 +334,9 @@ export function createChargeNearbyServer({
       try {
         const result = await fetchStationsAround({ lat, lon, radiusM: radius, apiKey, fetchImpl });
         const generatedAtMs = Date.now();
-        const stations = mergeWithStationHistory(result.stations, lat, lon, radius, generatedAtMs);
+        const stations = applyRememberedDuplicates(
+          mergeWithStationHistory(result.stations, lat, lon, radius, generatedAtMs),
+        );
         const recovered = await recoverDotNlStations({ lat, lon, radius, stations, fetchImpl }).catch(() => stations);
         for (const station of recovered) {
           if (station.availabilitySource !== "DOT-NL") continue;
@@ -321,7 +359,10 @@ export function createChargeNearbyServer({
         let timer;
         const duplicatesChecked = reconcileNearbyStations(recovered, (station) =>
           station.dotNlKey ? loadDotNlDetails(station, { identityOnly: true }) : loadStationDetails(station.id))
-          .then((stations) => { entry.stations = stations; })
+          .then((duplicates) => {
+            entry.stations = collapseVerifiedDuplicates(recovered, duplicates);
+            rememberVerifiedDuplicates(duplicates, generatedAtMs);
+          })
           .catch(() => {});
         await Promise.race([
           duplicatesChecked,
